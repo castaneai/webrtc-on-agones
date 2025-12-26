@@ -1,0 +1,24 @@
+apiVersion: agones.dev/v1
+kind: GameServer
+metadata:
+  name: webrtc-example
+spec:
+  ports:
+    - name: webrtc
+      containerPort: 7000
+      protocol: UDP
+    - name: http
+      containerPort: 9000
+      protocol: TCP
+  template:
+    spec:
+      containers:
+        - name: webrtc-example
+          image: ko://github.com/castaneai/webrtc-on-agones
+          resources:
+            requests:
+              memory: "64Mi"
+              cpu: "100m"
+            limits:
+              memory: "128Mi"
+              cpu: "200m"

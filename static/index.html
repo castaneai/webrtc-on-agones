@@ -1,0 +1,179 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>WebRTC DataChannel Test</title>
+    <style>
+        body {
+            font-family: sans-serif;
+            max-width: 600px;
+            margin: 40px auto;
+            padding: 0 20px;
+        }
+        #log {
+            background: #f5f5f5;
+            border: 1px solid #ddd;
+            padding: 10px;
+            height: 200px;
+            overflow-y: auto;
+            font-family: monospace;
+            font-size: 12px;
+            margin: 10px 0;
+            white-space: pre-wrap;
+        }
+        button {
+            padding: 10px 20px;
+            font-size: 16px;
+            cursor: pointer;
+        }
+        input {
+            padding: 10px;
+            font-size: 16px;
+            width: 300px;
+        }
+        #sendSection {
+            margin-top: 20px;
+        }
+        #sendSection button, #sendSection input {
+            margin-right: 10px;
+        }
+    </style>
+</head>
+<body>
+    <h1>WebRTC DataChannel Test</h1>
+    <button id="connect">Connect</button>
+    <div id="log"></div>
+    <div id="sendSection" style="display: none;">
+        <input type="text" id="message" placeholder="Enter message" value="Hello World!">
+        <button id="send">Send</button>
+    </div>
+
+    <script>
+        const logEl = document.getElementById('log');
+        const connectBtn = document.getElementById('connect');
+        const sendSection = document.getElementById('sendSection');
+        const sendBtn = document.getElementById('send');
+        const messageInput = document.getElementById('message');
+
+        let dataChannel = null;
+
+        function log(msg) {
+            const time = new Date().toLocaleTimeString();
+            logEl.innerHTML += `[${time}] ${msg}\n`;
+            logEl.scrollTop = logEl.scrollHeight;
+        }
+
+        connectBtn.onclick = async () => {
+            connectBtn.disabled = true;
+            log('Creating PeerConnection...');
+
+            const pc = new RTCPeerConnection();
+
+            pc.oniceconnectionstatechange = async () => {
+                log(`ICE Connection State: ${pc.iceConnectionState}`);
+                if (pc.iceConnectionState === 'connected') {
+                    const stats = await pc.getStats();
+                    let selectedPair = null;
+                    let localCandidate = null;
+                    let remoteCandidate = null;
+
+                    stats.forEach(report => {
+                        if (report.type === 'candidate-pair' && report.state === 'succeeded') {
+                            selectedPair = report;
+                        }
+                    });
+
+                    if (selectedPair) {
+                        stats.forEach(report => {
+                            if (report.id === selectedPair.localCandidateId) {
+                                localCandidate = report;
+                            }
+                            if (report.id === selectedPair.remoteCandidateId) {
+                                remoteCandidate = report;
+                            }
+                        });
+
+                        if (localCandidate) {
+                            log(`Local: ${localCandidate.address}:${localCandidate.port} (${localCandidate.candidateType})`);
+                        }
+                        if (remoteCandidate) {
+                            log(`Remote: ${remoteCandidate.address}:${remoteCandidate.port} (${remoteCandidate.candidateType})`);
+                        }
+                    }
+                }
+            };
+
+            // Create DataChannel
+            dataChannel = pc.createDataChannel('test');
+
+            dataChannel.onopen = () => {
+                log('DataChannel opened!');
+                sendSection.style.display = 'block';
+            };
+
+            dataChannel.onclose = () => {
+                log('DataChannel closed');
+                sendSection.style.display = 'none';
+            };
+
+            dataChannel.onmessage = (e) => {
+                log(`Received: ${e.data}`);
+            };
+
+            // Create offer
+            log('Creating offer...');
+            const offer = await pc.createOffer();
+            await pc.setLocalDescription(offer);
+
+            // Wait for ICE gathering
+            await new Promise((resolve) => {
+                if (pc.iceGatheringState === 'complete') {
+                    resolve();
+                } else {
+                    pc.onicegatheringstatechange = () => {
+                        if (pc.iceGatheringState === 'complete') {
+                            resolve();
+                        }
+                    };
+                }
+            });
+
+            log('Sending offer to server...');
+
+            // Send offer to server
+            const response = await fetch('/offer', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify(pc.localDescription)
+            });
+
+            if (!response.ok) {
+                log(`Error: ${response.statusText}`);
+                connectBtn.disabled = false;
+                return;
+            }
+
+            const answer = await response.json();
+            log('Received answer from server');
+
+            await pc.setRemoteDescription(answer);
+            log('Connection established!');
+        };
+
+        sendBtn.onclick = () => {
+            if (dataChannel && dataChannel.readyState === 'open') {
+                const msg = messageInput.value;
+                log(`Sending: ${msg}`);
+                dataChannel.send(msg);
+            }
+        };
+
+        messageInput.onkeypress = (e) => {
+            if (e.key === 'Enter') {
+                sendBtn.click();
+            }
+        };
+    </script>
+</body>
+</html>
